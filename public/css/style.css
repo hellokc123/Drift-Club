@@ -675,3 +675,18 @@ body.touch-on .controls-help { font-size: 13px; }
 .fr-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .fr-dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; }
 .fr-dot.on { background: var(--good); }
+
+/* feedback */
+.fb-text { width: 100%; margin: 12px 0 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; resize: vertical; box-sizing: border-box; }
+.fb-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.nav-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.nav-pair .nav-btn { padding: 10px 16px; }
+.nav-pair .nav-btn b { font-size: 16px; }
+/* shorter desktop windows: tighten the main menu so every button fits */
+@media (max-height: 820px) and (min-height: 521px) and (min-width: 701px) {
+  .brand p { margin: 8px 0 16px; }
+  .main-nav { gap: 7px; }
+  .nav-btn { padding: 8px 18px; }
+  .nav-btn b { font-size: 18px; }
+}
+@media (max-height: 520px) { .nav-pair { display: contents; } #scr-main .nav-btn small { display: none; } #scr-main .nav-btn { padding: 9px 14px; } }
