@@ -80,6 +80,8 @@ export class Account {
   // friends: list (with who's online and where), add by username, accept / decline / remove
   friends() { return this.call('friends', { token: this.token }, 30000); }
   friendAction(action, name) { return this.call('friends/' + action, { token: this.token, name }, 30000); }
+  // feedback page: anyone can send (logged in or guest)
+  sendFeedback(kind, text, extra) { return this.call('feedback', { kind, text, token: this.token, name: this.app.settings.playerName, ...extra }, 75000); }
   // progress changed: upload a few seconds later (batched)
   queueSave() {
     if (!this.loggedIn) return;

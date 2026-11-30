@@ -31,7 +31,7 @@
       <button class="nav-btn" data-go="friends"><b>Friends <i class="fr-badge hidden" id="fr-badge"></i></b><small>Add friends and join them online</small></button>
       <button class="nav-btn" data-go="records"><b>Records</b><small>Personal bests &amp; online leaderboards</small></button>
       <button class="nav-btn" data-go="settings"><b>Settings</b><small>Graphics, audio, controls</small></button>
-      <button class="nav-btn" data-go="credits"><b>Credits</b></button>
+      <div class="nav-pair"><button class="nav-btn" data-go="feedback"><b>Feedback</b></button><button class="nav-btn" data-go="credits"><b>Credits</b></button></div>
     </nav>
   </div>
   <div class="main-foot"><span class="kb-only">W A S D drive · Space handbrake · Shift boost · Gamepad supported</span><span class="touch-only">Touch controls on · tilt steering in Settings › Controls</span></div>
@@ -84,6 +84,18 @@
   <div class="panel narrow">
     <header class="phead"><button class="back" data-go="main">‹ Back</button><h2>Friends</h2></header>
     <div id="fr-body"></div>
+  </div>
+</section>
+
+<!-- ======================= FEEDBACK ======================= -->
+<section class="screen" id="scr-feedback">
+  <div class="panel narrow">
+    <header class="phead"><button class="back" data-go="main">‹ Back</button><h2>Feedback</h2></header>
+    <p class="muted">Tell us what's wrong, what needs fixing or what you'd love to see added. Every message gets read.</p>
+    <div class="chips" id="fb-kinds"><button class="chip sel" type="button" data-fbk="bug">Something's wrong</button><button class="chip" type="button" data-fbk="fix">Needs fixing</button><button class="chip" type="button" data-fbk="idea">Idea to add</button></div>
+    <textarea id="fb-text" class="fb-text" maxlength="1500" rows="7" placeholder="What happened, and where? (map, mode, car…)"></textarea>
+    <div class="fb-foot"><span class="muted small" id="fb-count">0 / 1500</span><button class="btn primary" type="button" id="fb-send">Send</button></div>
+    <p class="muted small" id="fb-msg"></p>
   </div>
 </section>
 

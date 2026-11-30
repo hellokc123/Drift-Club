@@ -52,6 +52,7 @@ export class UI {
     if (name === 'login') this.renderLogin();
     if (name === 'comp') this.renderComp();
     if (name === 'records') this.renderRecords();
+    if (name === 'feedback') this.renderFeedback();
     if (name === 'friends') this.renderFriends();
     if (name !== 'friends') clearInterval(this._frT);
   }
@@ -465,6 +466,26 @@ export class UI {
   async checkFriendRequests() {
     const A = this.app.account; if (!A.loggedIn) return this.setFriendBadge(0);
     try { const d = await A.friends(); this.setFriendBadge(d.incoming.length); } catch { /* server asleep: try next time */ }
+  }
+
+  // ---- feedback
+  renderFeedback() {
+    let kind = this.fbKind || 'bug';
+    const txt = $('#fb-text'), msg = (t) => { $('#fb-msg').textContent = t; };
+    const count = () => { $('#fb-count').textContent = `${txt.value.length} / 1500`; };
+    $$('[data-fbk]').forEach((b) => { b.classList.toggle('sel', b.dataset.fbk === kind); b.onclick = () => { this.click(); kind = this.fbKind = b.dataset.fbk; $$('[data-fbk]').forEach((x) => x.classList.toggle('sel', x === b)); }; });
+    txt.oninput = count; count(); msg('');
+    const send = $('#fb-send');
+    send.onclick = async () => {
+      const text = txt.value.trim();
+      if (text.length < 5) return msg('Write a little more so we know what you mean.');
+      this.click(); send.disabled = true; msg('Sending… (the server can take up to a minute to wake up)');
+      try {
+        await this.app.account.sendFeedback(kind, text, { device: this.app.touch.active ? 'touch' : 'keyboard/controller' });
+        txt.value = ''; count(); msg(''); toast('Thanks! Your feedback was sent.', 3000, 'good');
+      } catch (e) { msg(e.message); }
+      send.disabled = false;
+    };
   }
 
   // ---- accounts

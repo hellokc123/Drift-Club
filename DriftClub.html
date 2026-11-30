@@ -689,6 +689,21 @@ body.touch-on .controls-help { font-size: 13px; }
 .fr-dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; }
 .fr-dot.on { background: var(--good); }
 
+/* feedback */
+.fb-text { width: 100%; margin: 12px 0 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; resize: vertical; box-sizing: border-box; }
+.fb-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.nav-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.nav-pair .nav-btn { padding: 10px 16px; }
+.nav-pair .nav-btn b { font-size: 16px; }
+/* shorter desktop windows: tighten the main menu so every button fits */
+@media (max-height: 820px) and (min-height: 521px) and (min-width: 701px) {
+  .brand p { margin: 8px 0 16px; }
+  .main-nav { gap: 7px; }
+  .nav-btn { padding: 8px 18px; }
+  .nav-btn b { font-size: 18px; }
+}
+@media (max-height: 520px) { .nav-pair { display: contents; } #scr-main .nav-btn small { display: none; } #scr-main .nav-btn { padding: 9px 14px; } }
+
 </style>
 </head>
 <body>
@@ -708,7 +723,7 @@ body.touch-on .controls-help { font-size: 13px; }
       <button class="nav-btn" data-go="friends"><b>Friends <i class="fr-badge hidden" id="fr-badge"></i></b><small>Add friends and join them online</small></button>
       <button class="nav-btn" data-go="records"><b>Records</b><small>Personal bests &amp; online leaderboards</small></button>
       <button class="nav-btn" data-go="settings"><b>Settings</b><small>Graphics, audio, controls</small></button>
-      <button class="nav-btn" data-go="credits"><b>Credits</b></button>
+      <div class="nav-pair"><button class="nav-btn" data-go="feedback"><b>Feedback</b></button><button class="nav-btn" data-go="credits"><b>Credits</b></button></div>
     </nav>
   </div>
   <div class="main-foot"><span class="kb-only">W A S D drive · Space handbrake · Shift boost · Gamepad supported</span><span class="touch-only">Touch controls on · tilt steering in Settings › Controls</span></div>
@@ -761,6 +776,18 @@ body.touch-on .controls-help { font-size: 13px; }
   <div class="panel narrow">
     <header class="phead"><button class="back" data-go="main">‹ Back</button><h2>Friends</h2></header>
     <div id="fr-body"></div>
+  </div>
+</section>
+
+<!-- ======================= FEEDBACK ======================= -->
+<section class="screen" id="scr-feedback">
+  <div class="panel narrow">
+    <header class="phead"><button class="back" data-go="main">‹ Back</button><h2>Feedback</h2></header>
+    <p class="muted">Tell us what's wrong, what needs fixing or what you'd love to see added. Every message gets read.</p>
+    <div class="chips" id="fb-kinds"><button class="chip sel" type="button" data-fbk="bug">Something's wrong</button><button class="chip" type="button" data-fbk="fix">Needs fixing</button><button class="chip" type="button" data-fbk="idea">Idea to add</button></div>
+    <textarea id="fb-text" class="fb-text" maxlength="1500" rows="7" placeholder="What happened, and where? (map, mode, car…)"></textarea>
+    <div class="fb-foot"><span class="muted small" id="fb-count">0 / 1500</span><button class="btn primary" type="button" id="fb-send">Send</button></div>
+    <p class="muted small" id="fb-msg"></p>
   </div>
 </section>
 
@@ -7275,6 +7302,7 @@ class UI {
     if (name === 'login') this.renderLogin();
     if (name === 'comp') this.renderComp();
     if (name === 'records') this.renderRecords();
+    if (name === 'feedback') this.renderFeedback();
     if (name === 'friends') this.renderFriends();
     if (name !== 'friends') clearInterval(this._frT);
   }
@@ -7688,6 +7716,26 @@ class UI {
   async checkFriendRequests() {
     const A = this.app.account; if (!A.loggedIn) return this.setFriendBadge(0);
     try { const d = await A.friends(); this.setFriendBadge(d.incoming.length); } catch { /* server asleep: try next time */ }
+  }
+
+  // ---- feedback
+  renderFeedback() {
+    let kind = this.fbKind || 'bug';
+    const txt = $('#fb-text'), msg = (t) => { $('#fb-msg').textContent = t; };
+    const count = () => { $('#fb-count').textContent = `${txt.value.length} / 1500`; };
+    $$('[data-fbk]').forEach((b) => { b.classList.toggle('sel', b.dataset.fbk === kind); b.onclick = () => { this.click(); kind = this.fbKind = b.dataset.fbk; $$('[data-fbk]').forEach((x) => x.classList.toggle('sel', x === b)); }; });
+    txt.oninput = count; count(); msg('');
+    const send = $('#fb-send');
+    send.onclick = async () => {
+      const text = txt.value.trim();
+      if (text.length < 5) return msg('Write a little more so we know what you mean.');
+      this.click(); send.disabled = true; msg('Sending… (the server can take up to a minute to wake up)');
+      try {
+        await this.app.account.sendFeedback(kind, text, { device: this.app.touch.active ? 'touch' : 'keyboard/controller' });
+        txt.value = ''; count(); msg(''); toast('Thanks! Your feedback was sent.', 3000, 'good');
+      } catch (e) { msg(e.message); }
+      send.disabled = false;
+    };
   }
 
   // ---- accounts
@@ -10190,6 +10238,8 @@ class Account {
   // friends: list (with who's online and where), add by username, accept / decline / remove
   friends() { return this.call('friends', { token: this.token }, 30000); }
   friendAction(action, name) { return this.call('friends/' + action, { token: this.token, name }, 30000); }
+  // feedback page: anyone can send (logged in or guest)
+  sendFeedback(kind, text, extra) { return this.call('feedback', { kind, text, token: this.token, name: this.app.settings.playerName, ...extra }, 75000); }
   // progress changed: upload a few seconds later (batched)
   queueSave() {
     if (!this.loggedIn) return;

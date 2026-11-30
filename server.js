@@ -189,6 +189,7 @@ async function oniApi(route, body, ip) {
 }
 async function api(route, body, ip) {
   if (route.startsWith('oni/')) return oniApi(route, body, ip);
+  if (route === 'feedback') return feedbackApi(body, ip);
   if (route === 'signup' || route === 'login') {
     if (limited('ip:' + ip, 30, 600000)) return [429, { error: 'Too many tries. Wait a few minutes.' }];
     hit('ip:' + ip);
@@ -288,6 +289,47 @@ async function friendsApi(route, body, acct) {
   }
   return [404, { error: 'Unknown' }];
 }
+// -------------------------------------------------------------
+// Player feedback (Feedback screen): bug reports, things to fix and ideas. With GitHub storage they go
+// to their own file next to the data file (default drift-club/feedback.json) so reading them never
+// touches account data; otherwise they are kept in the normal store under 'feedback'. Newest 1000 kept.
+// -------------------------------------------------------------
+const FB_KINDS = { bug: 'Something is wrong', fix: 'Needs fixing', idea: 'Idea to add' };
+const FB_PATH = process.env.GITHUB_FEEDBACK_PATH || GH_PATH.replace(/[^/]*$/, 'feedback.json');
+const fbApi = (method, body) => fetch(`${GH_API}/repos/${GH_REPO}/contents/${FB_PATH}`, {
+  method, headers: { Authorization: `Bearer ${GH_TOK}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'drift-club-server', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  body: body ? JSON.stringify(body) : undefined,
+});
+let fbChain = Promise.resolve(); // one write at a time
+async function saveFeedback(entry) {
+  if (!gh.on) { const list = (await store.get('feedback')) || []; list.push(entry); await store.set('feedback', list.slice(-1000)); return; }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const g = await fbApi('GET');
+    let list = [], sha;
+    if (g.ok) { const j = await g.json(); sha = j.sha; try { list = JSON.parse(Buffer.from(j.content || '', 'base64').toString('utf8') || '[]'); } catch { list = []; } }
+    else if (g.status !== 404) throw new Error(`feedback load: GitHub said ${g.status}`);
+    list.push(entry); list = list.slice(-1000);
+    const r = await fbApi('PUT', { message: 'Drift Club feedback', content: Buffer.from(JSON.stringify(list, null, 1)).toString('base64'), ...(sha ? { sha } : {}) });
+    if (r.ok) return;
+    if (r.status !== 409 && r.status !== 422) throw new Error(`feedback save: GitHub said ${r.status}`);
+  }
+  throw new Error('feedback save: kept clashing');
+}
+async function feedbackApi(body, ip) {
+  if (limited('fb:' + ip, 6, 600000)) return [429, { error: 'Thanks! You have sent a lot just now — try again in a few minutes.' }];
+  const kind = FB_KINDS[body.kind] ? body.kind : 'idea';
+  const text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 1500);
+  if (text.length < 5) return [400, { error: 'Write a little more so we know what you mean' }];
+  hit('fb:' + ip);
+  const acct = body.token ? await accountForToken(body.token) : null;
+  const entry = {
+    id: crypto.randomBytes(5).toString('hex'), at: new Date().toISOString(), kind, text,
+    from: acct || (cleanText(body.name, 16, '') ? cleanText(body.name, 16, '') + ' (guest)' : 'Guest'), account: !!acct,
+    where: cleanText(body.where, 60, ''), device: cleanText(body.device, 40, ''),
+  };
+  await (fbChain = fbChain.catch(() => {}).then(() => saveFeedback(entry)));
+  return [200, { ok: true }];
+}
 function handleApi(req, res, route) {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
@@ -322,7 +364,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.startsWith('/remote/api/') && handleRemote(req, res, url)) return;
   if (url === '/remote') url = '/remote.html';
-  const am = /^\/api\/(signup|login|me|save|logout|friends|friends\/add|friends\/accept|friends\/decline|friends\/remove|oni\/get|oni\/learn)$/.exec(url);
+  const am = /^\/api\/(signup|login|me|save|logout|friends|friends\/add|friends\/accept|friends\/decline|friends\/remove|feedback|oni\/get|oni\/learn)$/.exec(url);
   if (am) return handleApi(req, res, am[1]);
   if (url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
