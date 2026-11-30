@@ -9122,9 +9122,6 @@ class BattleComp extends Comp {
       }
     }
   }
-  // seconds into the ghost's run (0 while it waits for you on the line)
-  get ghostT() { return this.stage === 'chase' && this.chaseT0 != null && this.phase === 'running' ? Math.max(0, this.t - this.chaseT0) : 0; }
-  get role() { return this.stage === 'chase' ? 'chase' : 'lead'; }
   ghostAt(t) {
     const G = this.ghost; if (!G.length) return null;
     let i = this.gi || 0; while (i < G.length - 1 && G[i + 1].t <= t) i++; this.gi = i;
