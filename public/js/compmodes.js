@@ -586,6 +586,9 @@ class BattleComp extends Comp {
       }
     }
   }
+  // seconds into the ghost's run (0 while it waits for you on the line)
+  get ghostT() { return this.stage === 'chase' && this.chaseT0 != null && this.phase === 'running' ? Math.max(0, this.t - this.chaseT0) : 0; }
+  get role() { return this.stage === 'chase' ? 'chase' : 'lead'; }
   ghostAt(t) {
     const G = this.ghost; if (!G.length) return null;
     let i = this.gi || 0; while (i < G.length - 1 && G[i + 1].t <= t) i++; this.gi = i;
@@ -724,9 +727,13 @@ class TandemComp extends Comp {
       this.rec.push({ t: t - this.recT0, s });
       if (t - this.recT0 > TANDEM_MAX) this.finishLead();
     } else if (this.stage === 'chase') {
-      this.live.pushChase(s, t);
-      const gs = this.ghostAt(t); if (gs) this.live.pushLead(gs, t);
-      if (t > this.leadDur + 1 || this.live.done) this.endChase();
+      // rolling start: the ghost waits on the line until you get going (its recording began at
+      // speed), so the chase starts at a real tandem gap instead of the ghost driving off while you sit still
+      if (this.chaseT0 === null) { if (Math.hypot(s.vx, s.vz) < Math.min(6, this.ghostV0) && t < 4) return; this.chaseT0 = t; }
+      const gt = t - this.chaseT0;
+      this.live.pushChase(s, gt);
+      const gs = this.ghostAt(gt); if (gs) this.live.pushLead(gs, gt);
+      if (gt > this.leadDur + 1 || this.live.done) this.endChase();
     }
   }
   finishLead() {
@@ -736,6 +743,7 @@ class TandemComp extends Comp {
     this.finBtn.style.display = 'none';
     this.ghost = this.rec; this.leadDur = this.rec[this.rec.length - 1].t;
     this.course = courseFromRun(this.rec);
+    if (this.g.minimap) this.g.minimap.overlay = null; // redraw the minimap with your line on it
     const judge = new BattleRun(this.course); judge.maxT = this.leadDur + 5;
     for (const { t, s } of this.rec) judge.pushLead(s, t);
     judge.finish(this.leadDur);
@@ -746,7 +754,8 @@ class TandemComp extends Comp {
   }
   startChase() {
     $('#results').classList.add('hidden'); this.resultShown = false;
-    this.stage = 'chase'; this.gi = 0;
+    this.stage = 'chase'; this.gi = 0; this.chaseT0 = null;
+    const g0 = this.ghost[0].s; this.ghostV0 = Math.hypot(g0.vx, g0.vz);
     const s = this.course.chaseSlot; this.g.car.place(s.x, s.z, s.h); this.g.cam.snap(); this.g.teleportFlag = true;
     this.ghostCar = this.ghostCar || this.makeGhost();
     this.live = new BattleRun(this.course); this.live.maxT = this.leadDur + 5;
@@ -770,6 +779,9 @@ class TandemComp extends Comp {
     el.querySelector('[data-act=new]').onclick = () => this.g.app.restartGame();
     el.querySelector('[data-act=menu]').onclick = () => this.g.app.quitToMenu();
   }
+  // seconds into the ghost's run (0 while it waits for you on the line)
+  get ghostT() { return this.stage === 'chase' && this.chaseT0 != null && this.phase === 'running' ? Math.max(0, this.t - this.chaseT0) : 0; }
+  get role() { return this.stage === 'chase' ? 'chase' : 'lead'; }
   ghostAt(t) {
     const G = this.ghost; if (!G.length) return null;
     if (t < (G[this.gi] ? G[this.gi].t : 0)) this.gi = 0;
@@ -789,9 +801,9 @@ class TandemComp extends Comp {
   draw(items, dt) {
     const g = this.g;
     if (this.stage !== 'chase' || !this.ghostCar) { if (this.ghostCar) this.ghostCar.tag.style.display = 'none'; return; }
-    const gs = this.ghostAt(Math.max(0, this.t)) || this.ghost[0].s;
+    const gt = this.ghostT, gs = this.ghostAt(gt) || this.ghost[0].s;
     const y = g.world.heightAt(gs.x, gs.z);
-    carDrawItems(this.ghostCar.model, { x: gs.x, y, z: gs.z, yaw: gs.h, spin: this.t * 20, steer: 0, lights: true }, items);
+    carDrawItems(this.ghostCar.model, { x: gs.x, y, z: gs.z, yaw: gs.h, spin: gt * 20, steer: 0, lights: true }, items);
     g.carFx({ x: gs.x, y, z: gs.z, h: gs.h, vx: gs.vx, vz: gs.vz, speed: Math.hypot(gs.vx, gs.vz), rel: gs.sl, mode: gs.f & 1 ? 'drift' : 'grip', drifting: !!(gs.f & 1) }, this.ghostCar.model, this.ghostCar.model.meshes.dims, 'ghost', dt, false);
     const p = g.app.renderer.project(gs.x, y + 2.4, gs.z);
     if (p) { this.ghostCar.tag.style.display = 'block'; this.ghostCar.tag.style.transform = `translate(${p[0]}px, ${p[1]}px) translate(-50%, -100%)`; } else this.ghostCar.tag.style.display = 'none';
@@ -802,9 +814,10 @@ class TandemComp extends Comp {
       const t = this.recT0 === null ? 0 : Math.max(0, this.t - this.recT0);
       html += `<div class="role role-lead">LEAD RUN</div><div class="cstats"><span>${this.recT0 === null ? 'Get going to start recording' : `Recording <b>${Math.floor(t)} s</b> / ${TANDEM_MAX} s`}</span><span>Press <b>T</b> to finish</span></div>`;
     } else if (this.stage === 'chase') {
-      const c = this.g.car, gs = this.ghostAt(Math.max(0, this.t));
+      const c = this.g.car, gs = this.ghostAt(this.ghostT);
       html += '<div class="role role-chase">CHASE</div>';
-      if (gs && this.phase === 'running') {
+      if (this.phase === 'running' && this.chaseT0 == null) html += '<div class="cstats"><span>Get going — the ghost starts when you do</span></div>';
+      else if (gs && this.phase === 'running') {
         const d = Math.hypot(c.x - gs.x, c.z - gs.z), q = d < 2.4 ? 'TOO CLOSE' : d <= 8 ? 'PERFECT' : d < 15 ? 'GOOD' : 'TOO FAR';
         html += `<div class="prox"><span>Gap <b>${d.toFixed(1)} m</b></span><span class="q q-${q.split(' ').join('')}">${q}</span></div><div class="cpbar prox-bar"><i style="width:${Math.max(0, 100 - d * 4)}%"></i></div>`;
       }

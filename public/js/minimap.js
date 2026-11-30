@@ -159,7 +159,7 @@ export class Minimap {
     }
     if (comp && comp.ai) comp.ai.forEach((a, i) => out.push({ x: a.v.x, z: a.v.z, h: a.v.h, col: '#8d99ae', label: String(i + 1), kind: 'cpu', name: a.name }));
     if (battle && !comp.mp && comp.role === 'chase' && comp.ghost && comp.ghost.length) {
-      const gs = comp.ghostAt(Math.max(0, comp.t || 0)) || comp.ghost[0].s;
+      const gs = comp.ghostAt(Math.max(0, comp.ghostT !== undefined ? comp.ghostT : comp.t || 0)) || comp.ghost[0].s;
       if (gs) out.push({ x: gs.x, z: gs.z, h: gs.h, col: '#b8cde0', label: 'L', kind: 'ghost', name: 'Ghost' });
     }
     return out;

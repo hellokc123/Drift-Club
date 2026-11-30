@@ -169,6 +169,8 @@ class App {
       if (m.gone && this.settings.lastRoom === m.gone) { this.settings.lastRoom = ''; this.saveSettings(); if (this.ui.current === 'mp') this.ui.enterMP(); }
     });
     N.on('chat', (m) => { if (!this.game) this.ui.chatLine(m); });
+    N.on('friendReq', (m) => { toast(`<b>${esc(m.from)}</b> sent you a friend request<br><small>Accept it in Friends</small>`, 5000); if (this.ui.current === 'friends') this.ui.renderFriends(true); else this.ui.checkFriendRequests(); });
+    N.on('friendAdded', (m) => { toast(`<b>${esc(m.name)}</b> accepted — you're now friends!`, 4000, 'good'); if (this.ui.current === 'friends') this.ui.renderFriends(true); });
     N.on('gameStart', (m) => {
       // never guess a mode: an unknown one used to silently fall back to Endless
       if (!MODES.find((x) => x.id === m.mode)) { toast(`This room uses a game mode your page doesn't know (${esc(m.mode)}). Refresh the page.`, 6000, 'bad'); return; }
