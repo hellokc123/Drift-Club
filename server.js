@@ -222,6 +222,70 @@ async function api(route, body, ip) {
     return [200, { ok: true }];
   }
   if (route === 'logout') { const sk = sessKey(body.token); sessCache.delete(sk); await store.del(sk); return [200, { ok: true }]; }
+  if (route.startsWith('friends')) return friendsApi(route, body, acct);
+  return [404, { error: 'Unknown' }];
+}
+
+// -------------------------------------------------------------
+// Friends (accounts only): send a request by username, the other player accepts it, then you
+// see each other online with where they're driving (and can join their room).
+// Kept in each account record: friends (accepted), reqIn (requests to you), reqOut (yours).
+// -------------------------------------------------------------
+const FRIEND_MAX = 100, FRIEND_PEND_MAX = 50;
+const lc = (n) => String(n || '').trim().toLowerCase();
+const fl = (a, key) => (Array.isArray(a[key]) ? a[key] : (a[key] = []));
+const has = (arr, n) => arr.some((x) => lc(x) === lc(n));
+const drop = (arr, n) => arr.filter((x) => lc(x) !== lc(n));
+function onlineClients(name) { const out = []; for (const c of clients.values()) if (c.account && lc(c.account) === lc(name) && c.ws.open) out.push(c); return out; }
+function notifyAccount(name, msg) { for (const c of onlineClients(name)) send(c, msg); }
+function friendStatus(name) {
+  const cs = onlineClients(name); if (!cs.length) return { name, online: false };
+  const c = cs.find((x) => x.room) || cs[0], r = c.room && rooms.get(c.room);
+  return { name, online: true, level: c.level || 1, room: r ? { ...listInfo(r), map: c.map || r.map } : null };
+}
+const frKey = (name) => 'fr:' + lc(name); // kept apart from the account record so progress saves can't overwrite it
+const frGet = async (name) => { const f = (await store.get(frKey(name))) || {}; for (const k of ['friends', 'reqIn', 'reqOut']) fl(f, k); return f; };
+async function friendsApi(route, body, acct) {
+  const myName = acct.name, me = await frGet(myName);
+  if (route === 'friends') {
+    return [200, { friends: me.friends.map(friendStatus).sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name)), incoming: me.reqIn, outgoing: me.reqOut }];
+  }
+  if (limited('friend:' + lc(myName), 40, 600000)) return [429, { error: 'Slow down a little' }];
+  hit('friend:' + lc(myName));
+  const other = String(body.name || '').trim();
+  if (!NAME_RE.test(other)) return [400, { error: 'Type a username (3–16 letters, numbers, spaces, _ or -)' }];
+  if (lc(other) === lc(myName)) return [400, { error: "That's you!" }];
+  const otherAcct = await store.get(acctKey(other)), n = otherAcct ? otherAcct.name : other, them = await frGet(n);
+  const save = async () => { await store.set(frKey(myName), me); if (otherAcct) await store.set(frKey(n), them); };
+  const befriend = async () => {
+    me.reqIn = drop(me.reqIn, n); me.reqOut = drop(me.reqOut, n); them.reqIn = drop(them.reqIn, myName); them.reqOut = drop(them.reqOut, myName);
+    if (!has(me.friends, n)) me.friends.push(n);
+    if (!has(them.friends, myName)) them.friends.push(myName);
+    await save(); notifyAccount(n, { t: 'friendAdded', name: myName });
+    return [200, { status: 'friends', name: n }];
+  };
+  if (route === 'friends/add') {
+    if (!otherAcct) return [404, { error: `No account called "${other}"` }];
+    if (has(me.friends, n)) return [200, { status: 'friends', name: n }];
+    if (has(me.reqIn, n)) return befriend(); // they already asked you: adding them back accepts
+    if (has(me.reqOut, n)) return [200, { status: 'sent', name: n }];
+    if (me.friends.length >= FRIEND_MAX) return [400, { error: `Friend list full (${FRIEND_MAX})` }];
+    if (me.reqOut.length >= FRIEND_PEND_MAX || them.reqIn.length >= FRIEND_PEND_MAX) return [400, { error: 'Too many pending requests' }];
+    me.reqOut.push(n); them.reqIn.push(myName);
+    await save(); notifyAccount(n, { t: 'friendReq', from: myName });
+    return [200, { status: 'sent', name: n }];
+  }
+  if (route === 'friends/accept') {
+    if (!has(me.reqIn, other)) return [404, { error: 'That request is gone' }];
+    if (!otherAcct) { me.reqIn = drop(me.reqIn, other); await save(); return [404, { error: 'That account no longer exists' }]; }
+    return befriend();
+  }
+  if (route === 'friends/decline' || route === 'friends/remove') {
+    // decline a request, cancel your own request, or unfriend: clears every link both ways
+    for (const key of ['friends', 'reqIn', 'reqOut']) { me[key] = drop(me[key], other); them[key] = drop(them[key], myName); }
+    await save();
+    return [200, { status: 'none' }];
+  }
   return [404, { error: 'Unknown' }];
 }
 function handleApi(req, res, route) {
@@ -258,7 +322,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.startsWith('/remote/api/') && handleRemote(req, res, url)) return;
   if (url === '/remote') url = '/remote.html';
-  const am = /^\/api\/(signup|login|me|save|logout|oni\/get|oni\/learn)$/.exec(url);
+  const am = /^\/api\/(signup|login|me|save|logout|friends|friends\/add|friends\/accept|friends\/decline|friends\/remove|oni\/get|oni\/learn)$/.exec(url);
   if (am) return handleApi(req, res, am[1]);
   if (url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });

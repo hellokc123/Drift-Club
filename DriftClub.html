@@ -678,6 +678,17 @@ body.touch-on .controls-help { font-size: 13px; }
 /* Free Tandem: finish-lead button (handy on touch screens) */
 .tandem-fin { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 30; }
 
+/* friends */
+.fr-badge { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px; border-radius: 10px; background: var(--accent); color: #111; font-size: 13px; font-style: normal; text-align: center; vertical-align: middle; }
+.fr-add { display: flex; gap: 8px; margin: 4px 0 16px; }
+.fr-add input { flex: 1; }
+.fr-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.fr-row { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.fr-row > div { flex: 1; min-width: 0; }
+.fr-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.fr-dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; }
+.fr-dot.on { background: var(--good); }
+
 </style>
 </head>
 <body>
@@ -694,6 +705,7 @@ body.touch-on .controls-help { font-size: 13px; }
       <button class="nav-btn" data-go="garage"><b>Garage</b><small>Pick &amp; customise your car</small></button>
       <button class="nav-btn public-btn" id="btn-public" type="button"><b>Public Room</b><small>Jump in and drive with everyone online</small></button>
       <button class="nav-btn" data-go="mp"><b>Multiplayer</b><small>Create or join a room</small></button>
+      <button class="nav-btn" data-go="friends"><b>Friends <i class="fr-badge hidden" id="fr-badge"></i></b><small>Add friends and join them online</small></button>
       <button class="nav-btn" data-go="records"><b>Records</b><small>Personal bests &amp; online leaderboards</small></button>
       <button class="nav-btn" data-go="settings"><b>Settings</b><small>Graphics, audio, controls</small></button>
       <button class="nav-btn" data-go="credits"><b>Credits</b></button>
@@ -741,6 +753,14 @@ body.touch-on .controls-help { font-size: 13px; }
     <div id="comp-setup"></div>
     <div class="play-foot"><div class="play-car" id="comp-car"></div>
       <div class="row"><button class="btn big" id="comp-online">Play online ›</button><button class="btn primary big" id="comp-solo">Start solo ›</button></div></div>
+  </div>
+</section>
+
+<!-- ======================= FRIENDS ======================= -->
+<section class="screen" id="scr-friends">
+  <div class="panel narrow">
+    <header class="phead"><button class="back" data-go="main">‹ Back</button><h2>Friends</h2></header>
+    <div id="fr-body"></div>
   </div>
 </section>
 
@@ -2583,7 +2603,7 @@ class Minimap {
     }
     if (comp && comp.ai) comp.ai.forEach((a, i) => out.push({ x: a.v.x, z: a.v.z, h: a.v.h, col: '#8d99ae', label: String(i + 1), kind: 'cpu', name: a.name }));
     if (battle && !comp.mp && comp.role === 'chase' && comp.ghost && comp.ghost.length) {
-      const gs = comp.ghostAt(Math.max(0, comp.t || 0)) || comp.ghost[0].s;
+      const gs = comp.ghostAt(Math.max(0, comp.ghostT !== undefined ? comp.ghostT : comp.t || 0)) || comp.ghost[0].s;
       if (gs) out.push({ x: gs.x, z: gs.z, h: gs.h, col: '#b8cde0', label: 'L', kind: 'ghost', name: 'Ghost' });
     }
     return out;
@@ -7251,10 +7271,12 @@ class UI {
     if (name === 'settings') this.renderSettings();
     if (name === 'mp') this.enterMP();
     if (name === 'lobby') this.renderLobby();
-    if (name === 'main') this.renderAccount();
+    if (name === 'main') { this.renderAccount(); this.checkFriendRequests(); }
     if (name === 'login') this.renderLogin();
     if (name === 'comp') this.renderComp();
     if (name === 'records') this.renderRecords();
+    if (name === 'friends') this.renderFriends();
+    if (name !== 'friends') clearInterval(this._frT);
   }
 
   bind() {
@@ -7611,6 +7633,63 @@ class UI {
     }
     N.send({ t: 'join', code, car: S.car });
   }
+  // ---- friends
+  async renderFriends(quiet) {
+    const A = this.app.account, body = $('#fr-body');
+    clearInterval(this._frT);
+    if (!A.loggedIn) {
+      body.innerHTML = '<div class="empty">Friends need an account.<br>Log in or sign up, then add your friends by their username.<br><br><button class="btn primary" type="button" id="fr-login">Log in / Sign up</button></div>';
+      $('#fr-login').onclick = () => { this.click(); this.show('login'); };
+      return;
+    }
+    // connect to the server so friends see you online while you're here (silently; it may be waking up)
+    if (!quiet) this.app.net.connect(this.S.playerName, this.S.car, this.S.serverUrl, { patience: 30000 }).catch(() => {});
+    if (!quiet) body.innerHTML = '<div class="empty">Loading friends… (the server can take up to a minute to wake up)</div>';
+    let d;
+    try { d = await A.friends(); } catch (e) {
+      if (this.current === 'friends') body.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn" type="button" id="fr-retry">Try again</button></div>`;
+      const r = $('#fr-retry'); if (r) r.onclick = () => { this.click(); this.renderFriends(); };
+      return;
+    }
+    if (this.current !== 'friends') return;
+    this.setFriendBadge(d.incoming.length);
+    const typed = $('#fr-name') ? $('#fr-name').value : '';
+    const mapName = (id) => (MAP_LIST.find((m) => m.id === id) || {}).name || id, modeName = (id) => (MODES.find((m) => m.id === id) || {}).name || id;
+    const where = (f) => !f.online ? 'Offline' : !f.room ? `Online · LV ${f.level} · in the menus`
+      : `LV ${f.level} · ${f.room.permanent ? 'Public Room' : esc(f.room.name)} · ${mapName(f.room.map)} · ${modeName(f.room.mode)} · ${f.room.status === 'playing' ? 'in game' : 'in lobby'} · ${f.room.count}/${f.room.max}`;
+    const inRoom = this.app.net.room && this.app.net.room.code;
+    body.innerHTML = `<p class="muted small">Logged in as <b>${esc(A.name)}</b>. Friends see each other online and can join each other's rooms.</p>
+      <form class="fr-add" id="fr-form" autocomplete="off"><input id="fr-name" maxlength="16" placeholder="Friend's username"><button class="btn primary" type="submit">Add friend</button></form>
+      ${d.incoming.length ? `<h3>Friend requests</h3><div class="fr-list">${d.incoming.map((n) => `<div class="fr-row"><span class="fr-dot on"></span><div><b>${esc(n)}</b><small>wants to be your friend</small></div><button class="btn small primary" data-fr="accept" data-n="${esc(n)}">Accept</button><button class="btn small" data-fr="decline" data-n="${esc(n)}">Decline</button></div>`).join('')}</div>` : ''}
+      <h3>Friends (${d.friends.length})</h3>
+      <div class="fr-list">${d.friends.length ? d.friends.map((f) => `<div class="fr-row"><span class="fr-dot ${f.online ? 'on' : ''}"></span><div><b>${esc(f.name)}</b><small>${where(f)}</small></div>${f.room ? `<button class="btn small primary" data-frjoin="${esc(f.room.code)}" data-map="${esc(f.room.map)}" ${f.room.count >= f.room.max || f.room.code === inRoom ? 'disabled' : ''}>${f.room.code === inRoom ? 'With you' : 'Join'}</button>` : ''}<button class="btn small ghost" data-fr="remove" data-n="${esc(f.name)}" title="Remove friend">✕</button></div>`).join('')
+        : '<div class="empty">No friends yet. Add someone by their username above — they accept it from their Friends screen.</div>'}</div>
+      ${d.outgoing.length ? `<h3>Sent requests</h3><div class="fr-list">${d.outgoing.map((n) => `<div class="fr-row"><span class="fr-dot"></span><div><b>${esc(n)}</b><small>waiting for them to accept</small></div><button class="btn small" data-fr="decline" data-n="${esc(n)}">Cancel</button></div>`).join('')}</div>` : ''}`;
+    $('#fr-name').value = typed;
+    $('#fr-form').onsubmit = async (e) => {
+      e.preventDefault(); const n = $('#fr-name').value.trim(); if (!n) return;
+      this.click();
+      try { const r = await A.friendAction('add', n); $('#fr-name').value = ''; toast(r.status === 'friends' ? `You and <b>${esc(r.name)}</b> are now friends!` : `Friend request sent to <b>${esc(r.name)}</b>`, 2500, 'good'); }
+      catch (err) { toast(esc(err.message), 3000, 'bad'); }
+      this.renderFriends(true);
+    };
+    $$('[data-fr]').forEach((b) => (b.onclick = async () => {
+      this.click(); const act = b.dataset.fr, n = b.dataset.n;
+      if (act === 'remove' && !confirm(`Remove ${n} from your friends?`)) return;
+      b.disabled = true;
+      try { await A.friendAction(act, n); if (act === 'accept') toast(`You and <b>${esc(n)}</b> are now friends!`, 2500, 'good'); }
+      catch (err) { toast(esc(err.message), 3000, 'bad'); }
+      this.renderFriends(true);
+    }));
+    $$('[data-frjoin]').forEach((b) => (b.onclick = () => { this.click(); const c = b.dataset.frjoin; if (c === 'OPEN') this.joinPublic(b.dataset.map); else this.joinRoom(c); }));
+    this._frT = setInterval(() => { if (this.current === 'friends' && !document.activeElement?.closest?.('#fr-form')) this.renderFriends(true); }, 8000);
+  }
+  setFriendBadge(n) { const b = $('#fr-badge'); if (b) { b.textContent = n; b.classList.toggle('hidden', !n); } }
+  async checkFriendRequests() {
+    const A = this.app.account; if (!A.loggedIn) return this.setFriendBadge(0);
+    try { const d = await A.friends(); this.setFriendBadge(d.incoming.length); } catch { /* server asleep: try next time */ }
+  }
+
   // ---- accounts
   renderAccount() {
     const A = this.app.account, el = $('#acct-bar'); if (!el) return;
@@ -7651,11 +7730,11 @@ class UI {
     $('#login-guest').onclick = () => { this.click(); A.playAsGuest(); this.show('main'); };
   }
   // one tap: connect and drop straight into the always-on public free-roam room
-  async joinPublic() {
+  async joinPublic(map) {
     const N = this.app.net, S = this.S;
     toast('Joining the public room…', 1500);
     try { await N.connect(S.playerName, S.car, S.serverUrl, { patience: 30000 }); } catch { return toast('Multiplayer server unreachable', 3000, 'bad'); }
-    N.send({ t: 'join', code: 'OPEN', car: S.car, map: S.publicMap || 'track' });
+    N.send({ t: 'join', code: 'OPEN', car: S.car, map: (typeof map === 'string' && map) || S.publicMap || 'track' });
   }
   confirmRules(r) {
     const tuned = !isStock(this.S.car.tune);
@@ -9181,9 +9260,13 @@ class TandemComp extends Comp {
       this.rec.push({ t: t - this.recT0, s });
       if (t - this.recT0 > TANDEM_MAX) this.finishLead();
     } else if (this.stage === 'chase') {
-      this.live.pushChase(s, t);
-      const gs = this.ghostAt(t); if (gs) this.live.pushLead(gs, t);
-      if (t > this.leadDur + 1 || this.live.done) this.endChase();
+      // rolling start: the ghost waits on the line until you get going (its recording began at
+      // speed), so the chase starts at a real tandem gap instead of the ghost driving off while you sit still
+      if (this.chaseT0 === null) { if (Math.hypot(s.vx, s.vz) < Math.min(6, this.ghostV0) && t < 4) return; this.chaseT0 = t; }
+      const gt = t - this.chaseT0;
+      this.live.pushChase(s, gt);
+      const gs = this.ghostAt(gt); if (gs) this.live.pushLead(gs, gt);
+      if (gt > this.leadDur + 1 || this.live.done) this.endChase();
     }
   }
   finishLead() {
@@ -9193,6 +9276,7 @@ class TandemComp extends Comp {
     this.finBtn.style.display = 'none';
     this.ghost = this.rec; this.leadDur = this.rec[this.rec.length - 1].t;
     this.course = courseFromRun(this.rec);
+    if (this.g.minimap) this.g.minimap.overlay = null; // redraw the minimap with your line on it
     const judge = new BattleRun(this.course); judge.maxT = this.leadDur + 5;
     for (const { t, s } of this.rec) judge.pushLead(s, t);
     judge.finish(this.leadDur);
@@ -9203,7 +9287,8 @@ class TandemComp extends Comp {
   }
   startChase() {
     $('#results').classList.add('hidden'); this.resultShown = false;
-    this.stage = 'chase'; this.gi = 0;
+    this.stage = 'chase'; this.gi = 0; this.chaseT0 = null;
+    const g0 = this.ghost[0].s; this.ghostV0 = Math.hypot(g0.vx, g0.vz);
     const s = this.course.chaseSlot; this.g.car.place(s.x, s.z, s.h); this.g.cam.snap(); this.g.teleportFlag = true;
     this.ghostCar = this.ghostCar || this.makeGhost();
     this.live = new BattleRun(this.course); this.live.maxT = this.leadDur + 5;
@@ -9227,6 +9312,9 @@ class TandemComp extends Comp {
     el.querySelector('[data-act=new]').onclick = () => this.g.app.restartGame();
     el.querySelector('[data-act=menu]').onclick = () => this.g.app.quitToMenu();
   }
+  // seconds into the ghost's run (0 while it waits for you on the line)
+  get ghostT() { return this.stage === 'chase' && this.chaseT0 != null && this.phase === 'running' ? Math.max(0, this.t - this.chaseT0) : 0; }
+  get role() { return this.stage === 'chase' ? 'chase' : 'lead'; }
   ghostAt(t) {
     const G = this.ghost; if (!G.length) return null;
     if (t < (G[this.gi] ? G[this.gi].t : 0)) this.gi = 0;
@@ -9246,9 +9334,9 @@ class TandemComp extends Comp {
   draw(items, dt) {
     const g = this.g;
     if (this.stage !== 'chase' || !this.ghostCar) { if (this.ghostCar) this.ghostCar.tag.style.display = 'none'; return; }
-    const gs = this.ghostAt(Math.max(0, this.t)) || this.ghost[0].s;
+    const gt = this.ghostT, gs = this.ghostAt(gt) || this.ghost[0].s;
     const y = g.world.heightAt(gs.x, gs.z);
-    carDrawItems(this.ghostCar.model, { x: gs.x, y, z: gs.z, yaw: gs.h, spin: this.t * 20, steer: 0, lights: true }, items);
+    carDrawItems(this.ghostCar.model, { x: gs.x, y, z: gs.z, yaw: gs.h, spin: gt * 20, steer: 0, lights: true }, items);
     g.carFx({ x: gs.x, y, z: gs.z, h: gs.h, vx: gs.vx, vz: gs.vz, speed: Math.hypot(gs.vx, gs.vz), rel: gs.sl, mode: gs.f & 1 ? 'drift' : 'grip', drifting: !!(gs.f & 1) }, this.ghostCar.model, this.ghostCar.model.meshes.dims, 'ghost', dt, false);
     const p = g.app.renderer.project(gs.x, y + 2.4, gs.z);
     if (p) { this.ghostCar.tag.style.display = 'block'; this.ghostCar.tag.style.transform = `translate(${p[0]}px, ${p[1]}px) translate(-50%, -100%)`; } else this.ghostCar.tag.style.display = 'none';
@@ -9259,9 +9347,10 @@ class TandemComp extends Comp {
       const t = this.recT0 === null ? 0 : Math.max(0, this.t - this.recT0);
       html += `<div class="role role-lead">LEAD RUN</div><div class="cstats"><span>${this.recT0 === null ? 'Get going to start recording' : `Recording <b>${Math.floor(t)} s</b> / ${TANDEM_MAX} s`}</span><span>Press <b>T</b> to finish</span></div>`;
     } else if (this.stage === 'chase') {
-      const c = this.g.car, gs = this.ghostAt(Math.max(0, this.t));
+      const c = this.g.car, gs = this.ghostAt(this.ghostT);
       html += '<div class="role role-chase">CHASE</div>';
-      if (gs && this.phase === 'running') {
+      if (this.phase === 'running' && this.chaseT0 == null) html += '<div class="cstats"><span>Get going — the ghost starts when you do</span></div>';
+      else if (gs && this.phase === 'running') {
         const d = Math.hypot(c.x - gs.x, c.z - gs.z), q = d < 2.4 ? 'TOO CLOSE' : d <= 8 ? 'PERFECT' : d < 15 ? 'GOOD' : 'TOO FAR';
         html += `<div class="prox"><span>Gap <b>${d.toFixed(1)} m</b></span><span class="q q-${q.split(' ').join('')}">${q}</span></div><div class="cpbar prox-bar"><i style="width:${Math.max(0, 100 - d * 4)}%"></i></div>`;
       }
@@ -10098,6 +10187,9 @@ class Account {
     const N = this.app.net;
     N.send({ t: 'auth', acct: this.token || null, name: this.app.settings.playerName });
   }
+  // friends: list (with who's online and where), add by username, accept / decline / remove
+  friends() { return this.call('friends', { token: this.token }, 30000); }
+  friendAction(action, name) { return this.call('friends/' + action, { token: this.token, name }, 30000); }
   // progress changed: upload a few seconds later (batched)
   queueSave() {
     if (!this.loggedIn) return;
@@ -10286,6 +10378,8 @@ class App {
       if (m.gone && this.settings.lastRoom === m.gone) { this.settings.lastRoom = ''; this.saveSettings(); if (this.ui.current === 'mp') this.ui.enterMP(); }
     });
     N.on('chat', (m) => { if (!this.game) this.ui.chatLine(m); });
+    N.on('friendReq', (m) => { toast(`<b>${esc(m.from)}</b> sent you a friend request<br><small>Accept it in Friends</small>`, 5000); if (this.ui.current === 'friends') this.ui.renderFriends(true); else this.ui.checkFriendRequests(); });
+    N.on('friendAdded', (m) => { toast(`<b>${esc(m.name)}</b> accepted — you're now friends!`, 4000, 'good'); if (this.ui.current === 'friends') this.ui.renderFriends(true); });
     N.on('gameStart', (m) => {
       // never guess a mode: an unknown one used to silently fall back to Endless
       if (!MODES.find((x) => x.id === m.mode)) { toast(`This room uses a game mode your page doesn't know (${esc(m.mode)}). Refresh the page.`, 6000, 'bad'); return; }

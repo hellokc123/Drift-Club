@@ -77,6 +77,9 @@ export class Account {
     const N = this.app.net;
     N.send({ t: 'auth', acct: this.token || null, name: this.app.settings.playerName });
   }
+  // friends: list (with who's online and where), add by username, accept / decline / remove
+  friends() { return this.call('friends', { token: this.token }, 30000); }
+  friendAction(action, name) { return this.call('friends/' + action, { token: this.token, name }, 30000); }
   // progress changed: upload a few seconds later (batched)
   queueSave() {
     if (!this.loggedIn) return;

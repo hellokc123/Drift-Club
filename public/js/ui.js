@@ -48,10 +48,12 @@ export class UI {
     if (name === 'settings') this.renderSettings();
     if (name === 'mp') this.enterMP();
     if (name === 'lobby') this.renderLobby();
-    if (name === 'main') this.renderAccount();
+    if (name === 'main') { this.renderAccount(); this.checkFriendRequests(); }
     if (name === 'login') this.renderLogin();
     if (name === 'comp') this.renderComp();
     if (name === 'records') this.renderRecords();
+    if (name === 'friends') this.renderFriends();
+    if (name !== 'friends') clearInterval(this._frT);
   }
 
   bind() {
@@ -408,6 +410,63 @@ export class UI {
     }
     N.send({ t: 'join', code, car: S.car });
   }
+  // ---- friends
+  async renderFriends(quiet) {
+    const A = this.app.account, body = $('#fr-body');
+    clearInterval(this._frT);
+    if (!A.loggedIn) {
+      body.innerHTML = '<div class="empty">Friends need an account.<br>Log in or sign up, then add your friends by their username.<br><br><button class="btn primary" type="button" id="fr-login">Log in / Sign up</button></div>';
+      $('#fr-login').onclick = () => { this.click(); this.show('login'); };
+      return;
+    }
+    // connect to the server so friends see you online while you're here (silently; it may be waking up)
+    if (!quiet) this.app.net.connect(this.S.playerName, this.S.car, this.S.serverUrl, { patience: 30000 }).catch(() => {});
+    if (!quiet) body.innerHTML = '<div class="empty">Loading friends… (the server can take up to a minute to wake up)</div>';
+    let d;
+    try { d = await A.friends(); } catch (e) {
+      if (this.current === 'friends') body.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn" type="button" id="fr-retry">Try again</button></div>`;
+      const r = $('#fr-retry'); if (r) r.onclick = () => { this.click(); this.renderFriends(); };
+      return;
+    }
+    if (this.current !== 'friends') return;
+    this.setFriendBadge(d.incoming.length);
+    const typed = $('#fr-name') ? $('#fr-name').value : '';
+    const mapName = (id) => (MAP_LIST.find((m) => m.id === id) || {}).name || id, modeName = (id) => (MODES.find((m) => m.id === id) || {}).name || id;
+    const where = (f) => !f.online ? 'Offline' : !f.room ? `Online · LV ${f.level} · in the menus`
+      : `LV ${f.level} · ${f.room.permanent ? 'Public Room' : esc(f.room.name)} · ${mapName(f.room.map)} · ${modeName(f.room.mode)} · ${f.room.status === 'playing' ? 'in game' : 'in lobby'} · ${f.room.count}/${f.room.max}`;
+    const inRoom = this.app.net.room && this.app.net.room.code;
+    body.innerHTML = `<p class="muted small">Logged in as <b>${esc(A.name)}</b>. Friends see each other online and can join each other's rooms.</p>
+      <form class="fr-add" id="fr-form" autocomplete="off"><input id="fr-name" maxlength="16" placeholder="Friend's username"><button class="btn primary" type="submit">Add friend</button></form>
+      ${d.incoming.length ? `<h3>Friend requests</h3><div class="fr-list">${d.incoming.map((n) => `<div class="fr-row"><span class="fr-dot on"></span><div><b>${esc(n)}</b><small>wants to be your friend</small></div><button class="btn small primary" data-fr="accept" data-n="${esc(n)}">Accept</button><button class="btn small" data-fr="decline" data-n="${esc(n)}">Decline</button></div>`).join('')}</div>` : ''}
+      <h3>Friends (${d.friends.length})</h3>
+      <div class="fr-list">${d.friends.length ? d.friends.map((f) => `<div class="fr-row"><span class="fr-dot ${f.online ? 'on' : ''}"></span><div><b>${esc(f.name)}</b><small>${where(f)}</small></div>${f.room ? `<button class="btn small primary" data-frjoin="${esc(f.room.code)}" data-map="${esc(f.room.map)}" ${f.room.count >= f.room.max || f.room.code === inRoom ? 'disabled' : ''}>${f.room.code === inRoom ? 'With you' : 'Join'}</button>` : ''}<button class="btn small ghost" data-fr="remove" data-n="${esc(f.name)}" title="Remove friend">✕</button></div>`).join('')
+        : '<div class="empty">No friends yet. Add someone by their username above — they accept it from their Friends screen.</div>'}</div>
+      ${d.outgoing.length ? `<h3>Sent requests</h3><div class="fr-list">${d.outgoing.map((n) => `<div class="fr-row"><span class="fr-dot"></span><div><b>${esc(n)}</b><small>waiting for them to accept</small></div><button class="btn small" data-fr="decline" data-n="${esc(n)}">Cancel</button></div>`).join('')}</div>` : ''}`;
+    $('#fr-name').value = typed;
+    $('#fr-form').onsubmit = async (e) => {
+      e.preventDefault(); const n = $('#fr-name').value.trim(); if (!n) return;
+      this.click();
+      try { const r = await A.friendAction('add', n); $('#fr-name').value = ''; toast(r.status === 'friends' ? `You and <b>${esc(r.name)}</b> are now friends!` : `Friend request sent to <b>${esc(r.name)}</b>`, 2500, 'good'); }
+      catch (err) { toast(esc(err.message), 3000, 'bad'); }
+      this.renderFriends(true);
+    };
+    $$('[data-fr]').forEach((b) => (b.onclick = async () => {
+      this.click(); const act = b.dataset.fr, n = b.dataset.n;
+      if (act === 'remove' && !confirm(`Remove ${n} from your friends?`)) return;
+      b.disabled = true;
+      try { await A.friendAction(act, n); if (act === 'accept') toast(`You and <b>${esc(n)}</b> are now friends!`, 2500, 'good'); }
+      catch (err) { toast(esc(err.message), 3000, 'bad'); }
+      this.renderFriends(true);
+    }));
+    $$('[data-frjoin]').forEach((b) => (b.onclick = () => { this.click(); const c = b.dataset.frjoin; if (c === 'OPEN') this.joinPublic(b.dataset.map); else this.joinRoom(c); }));
+    this._frT = setInterval(() => { if (this.current === 'friends' && !document.activeElement?.closest?.('#fr-form')) this.renderFriends(true); }, 8000);
+  }
+  setFriendBadge(n) { const b = $('#fr-badge'); if (b) { b.textContent = n; b.classList.toggle('hidden', !n); } }
+  async checkFriendRequests() {
+    const A = this.app.account; if (!A.loggedIn) return this.setFriendBadge(0);
+    try { const d = await A.friends(); this.setFriendBadge(d.incoming.length); } catch { /* server asleep: try next time */ }
+  }
+
   // ---- accounts
   renderAccount() {
     const A = this.app.account, el = $('#acct-bar'); if (!el) return;
@@ -448,11 +507,11 @@ export class UI {
     $('#login-guest').onclick = () => { this.click(); A.playAsGuest(); this.show('main'); };
   }
   // one tap: connect and drop straight into the always-on public free-roam room
-  async joinPublic() {
+  async joinPublic(map) {
     const N = this.app.net, S = this.S;
     toast('Joining the public room…', 1500);
     try { await N.connect(S.playerName, S.car, S.serverUrl, { patience: 30000 }); } catch { return toast('Multiplayer server unreachable', 3000, 'bad'); }
-    N.send({ t: 'join', code: 'OPEN', car: S.car, map: S.publicMap || 'track' });
+    N.send({ t: 'join', code: 'OPEN', car: S.car, map: (typeof map === 'string' && map) || S.publicMap || 'track' });
   }
   confirmRules(r) {
     const tuned = !isStock(this.S.car.tune);
