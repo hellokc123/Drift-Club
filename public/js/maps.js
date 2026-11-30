@@ -417,8 +417,35 @@ export class World {
           }
         }
       }
+      if (r.sidewalk) this.sidewalkLine(r, r.sidewalk);
       if (r.guardrails) this.railLine(r, r.half + 1.2, 'rail');
       if (r.walls) this.railLine(r, r.half + r.walls, 'wall');
+    }
+  }
+
+  // flat paved sidewalks along both sides of a road (look only: flush with the road, so cars can
+  // still drive over them): a pale kerb strip, then concrete slabs with joints. Skipped where they
+  // would cover another road or a pad, and on the inside of corners too tight for them.
+  sidewalkLine(r, W) {
+    const segs = r.closed ? r.n : r.n - 1, k0 = 0.4;
+    const P = (i, s, off, dy) => [r.x[i] + r.tz[i] * off * s, r.h[i] + dy, r.z[i] - r.tx[i] * off * s];
+    const ok = (p, i) => this.overlap(p[0], p[2], r, i, false) > 0.2;
+    const kerbC = [0.62, 0.62, 0.6], slabA = [0.44, 0.44, 0.45], slabB = [0.4, 0.4, 0.41], joint = [0.3, 0.3, 0.31];
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % r.n, g = this.batch.geo(r.x[i], r.z[i]);
+      for (const s of [1, -1]) {
+        const ai = P(i, s, r.half + W, 0), aj = P(j, s, r.half + W, 0);
+        if ((aj[0] - ai[0]) * r.tx[i] + (aj[2] - ai[2]) * r.tz[i] < 0.5) continue; // inside of a tight bend
+        if (!ok(P(i, s, r.half + 0.2, 0), i) || !ok(P(j, s, r.half + 0.2, 0), j) || !ok(ai, i) || !ok(aj, j)) continue;
+        // winding so every quad faces up on both sides
+        const Q = (a, b, c, d, col) => (s > 0 ? g.quad(d, c, b, a, col) : g.quad(a, b, c, d, col));
+        Q(P(i, s, r.half + k0, 0.025), P(j, s, r.half + k0, 0.025), P(j, s, r.half, 0.025), P(i, s, r.half, 0.025), kerbC);
+        Q(P(i, s, r.half + W, 0.02), P(j, s, r.half + W, 0.02), P(j, s, r.half + k0, 0.02), P(i, s, r.half + k0, 0.02), i % 2 ? slabA : slabB);
+        const m = (a, b) => [(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2];
+        const c0 = m(P(i, s, r.half + k0, 0), P(j, s, r.half + k0, 0)), c1 = m(ai, aj), y = r.h[i] + 0.03, hw = 0.06;
+        const tx = r.tx[i] * hw, tz = r.tz[i] * hw; // a slab joint across the walk in the middle of each sample
+        Q([c1[0] - tx, y, c1[2] - tz], [c1[0] + tx, y, c1[2] + tz], [c0[0] + tx, y, c0[2] + tz], [c0[0] - tx, y, c0[2] - tz], joint);
+      }
     }
   }
 
@@ -1121,7 +1148,7 @@ const SPECS = {
         if (sd < 5) return side; // sidewalks along every street
         return mix3(lot, lot2, n(x / 9, z / 9) * 0.5 + 0.5);
       },
-      roads: ROADS.map((r, i) => ({ ...r, flatH: 0, center: 'dash', edge: true, color: i === 0 ? [0.15, 0.15, 0.17] : [0.17, 0.17, 0.19], ...(i === 0 ? { startLine: 30 } : {}) })),
+      roads: ROADS.map((r, i) => ({ ...r, flatH: 0, center: 'dash', edge: true, sidewalk: 4.5, color: i === 0 ? [0.15, 0.15, 0.17] : [0.17, 0.17, 0.19], ...(i === 0 ? { startLine: 30 } : {}) })),
       pads: [
         { ...CITY_PADS[0], type: 2, color: [0.33, 0.31, 0.29], markings: 'donut' }, // Central Plaza
         { ...CITY_PADS[1], type: 2, color: [0.19, 0.19, 0.21], markings: 'lot' }, // Market car park
